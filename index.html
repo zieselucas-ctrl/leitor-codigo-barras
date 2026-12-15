@@ -152,6 +152,36 @@
     statusEl.className = classe;
     statusEl.textContent = mensagem;
   }
+  function emitirSomLeitura() {
+  try {
+    const AudioContext =
+      window.AudioContext || window.webkitAudioContext;
+
+    const contexto = new AudioContext();
+    const oscilador = contexto.createOscillator();
+    const volume = contexto.createGain();
+
+    oscilador.connect(volume);
+    volume.connect(contexto.destination);
+
+    oscilador.type = "sine";
+    oscilador.frequency.value = 1800;
+
+    volume.gain.setValueAtTime(0.25, contexto.currentTime);
+    volume.gain.exponentialRampToValueAtTime(
+      0.001,
+      contexto.currentTime + 0.15
+    );
+
+    oscilador.start();
+    oscilador.stop(contexto.currentTime + 0.15);
+
+    oscilador.onended = () => contexto.close();
+
+  } catch (erro) {
+    console.warn("Não foi possível emitir o som:", erro);
+  }
+}
 
   function definirDiagnostico(mensagem) {
     diagnosticoEl.textContent = mensagem;
@@ -271,17 +301,12 @@
     }
   }
 
-  async function finalizarLeitura(codigo) {
-    if (processando) return;
+ async function finalizarLeitura(codigo) {
+  if (processando) return;
 
-    processando = true;
-    btnCancelar.disabled = true;
+  processando = true;
 
-    definirStatus(
-      "Código identificado! Retornando ao estoque...",
-      "sucesso"
-    );
-
+  emitirSomLeitura();
     try {
       if (leitor && leitor.isScanning) {
         await leitor.stop();
