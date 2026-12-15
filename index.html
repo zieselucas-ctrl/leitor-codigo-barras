@@ -123,10 +123,9 @@
       throw new Error("Endereço de retorno não autorizado.");
     }
 
-    if (!["entrada", "saida"].includes(tipoLeitura)) {
-      throw new Error("Tipo de operação inválido.");
-    }
-
+   if (!["entrada", "saida", "cadastro"].includes(tipoLeitura)) {
+  throw new Error("Tipo de operação inválido.");
+}
     return {
       url: url,
       tipo: tipoLeitura
