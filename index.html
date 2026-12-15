@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2563eb">
+
   <title>Leitor de Estoque</title>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
@@ -34,6 +35,7 @@
 
     h1 {
       font-size: 22px;
+      margin-top: 0;
     }
 
     p {
@@ -44,7 +46,7 @@
 
     #operacao {
       display: inline-block;
-      padding: 8px 14px;
+      padding: 9px 15px;
       margin: 8px 0;
       border-radius: 20px;
       background: #dbeafe;
@@ -63,6 +65,7 @@
     button {
       width: 100%;
       padding: 14px;
+      margin-top: 10px;
       border: 0;
       border-radius: 8px;
       background: #2563eb;
@@ -75,6 +78,14 @@
     button:disabled {
       opacity: .5;
       cursor: not-allowed;
+    }
+
+    #btnAtivarSom {
+      background: #15803d;
+    }
+
+    #btnCancelar {
+      background: #475569;
     }
 
     #status {
@@ -98,6 +109,10 @@
     .sucesso {
       color: #15803d;
     }
+
+    .info {
+      color: #2563eb;
+    }
   </style>
 </head>
 
@@ -111,30 +126,56 @@
     Posicione o código de barras do produto dentro da área da câmera.
   </p>
 
-  <div id="operacao">Identificando operação...</div>
+  <div id="operacao">
+    Identificando operação...
+  </div>
 
   <div id="reader"></div>
 
-  <div id="status">Preparando leitor...</div>
+  <div id="status">
+    Preparando leitor...
+  </div>
 
   <div id="diagnostico"></div>
 
-  <button id="btnCancelar" onclick="cancelarLeitura()">
+  <button
+    id="btnAtivarSom"
+    type="button"
+    onclick="ativarSom()"
+  >
+    🔊 ATIVAR E TESTAR SOM
+  </button>
+
+  <button
+    id="btnCancelar"
+    type="button"
+    onclick="cancelarLeitura()"
+  >
     CANCELAR E VOLTAR
   </button>
 
 </div>
 
 <script>
+  // ==========================================
+  // VARIÁVEIS GERAIS
+  // ==========================================
+
   let leitor = null;
   let processando = false;
+
   let returnUrl = null;
   let tipo = null;
+
+  let contextoAudio = null;
+  let audioAtivado = false;
 
   const statusEl = document.getElementById("status");
   const operacaoEl = document.getElementById("operacao");
   const diagnosticoEl = document.getElementById("diagnostico");
+
   const btnCancelar = document.getElementById("btnCancelar");
+  const btnAtivarSom = document.getElementById("btnAtivarSom");
 
   const TIPOS_VALIDOS = [
     "entrada",
@@ -148,55 +189,143 @@
     cadastro: "CADASTRO DE PRODUTOS"
   };
 
+
+  // ==========================================
+  // MENSAGENS
+  // ==========================================
+
   function definirStatus(mensagem, classe = "") {
     statusEl.className = classe;
     statusEl.textContent = mensagem;
   }
-  function emitirSomLeitura() {
-  try {
-    const AudioContext =
-      window.AudioContext || window.webkitAudioContext;
-
-    const contexto = new AudioContext();
-    const oscilador = contexto.createOscillator();
-    const volume = contexto.createGain();
-
-    oscilador.connect(volume);
-    volume.connect(contexto.destination);
-
-    oscilador.type = "sine";
-    oscilador.frequency.value = 1800;
-
-    volume.gain.setValueAtTime(0.25, contexto.currentTime);
-    volume.gain.exponentialRampToValueAtTime(
-      0.001,
-      contexto.currentTime + 0.15
-    );
-
-    oscilador.start();
-    oscilador.stop(contexto.currentTime + 0.15);
-
-    oscilador.onended = () => contexto.close();
-
-  } catch (erro) {
-    console.warn("Não foi possível emitir o som:", erro);
-  }
-}
 
   function definirDiagnostico(mensagem) {
     diagnosticoEl.textContent = mensagem;
   }
 
+
+  // ==========================================
+  // SISTEMA DE ÁUDIO
+  // ==========================================
+
+  async function prepararAudio() {
+    try {
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+
+      if (!AudioContextClass) {
+        throw new Error(
+          "Este navegador não suporta reprodução de áudio."
+        );
+      }
+
+      if (!contextoAudio) {
+        contextoAudio = new AudioContextClass();
+      }
+
+      if (contextoAudio.state === "suspended") {
+        await contextoAudio.resume();
+      }
+
+      audioAtivado = contextoAudio.state === "running";
+
+      return audioAtivado;
+
+    } catch (erro) {
+      console.error("Erro ao preparar áudio:", erro);
+
+      audioAtivado = false;
+
+      return false;
+    }
+  }
+
+
+  async function emitirSomLeitura() {
+    try {
+      if (!contextoAudio || !audioAtivado) {
+        return;
+      }
+
+      if (contextoAudio.state !== "running") {
+        await contextoAudio.resume();
+      }
+
+      const agora = contextoAudio.currentTime;
+
+      const oscilador = contextoAudio.createOscillator();
+      const ganho = contextoAudio.createGain();
+
+      oscilador.type = "sine";
+      oscilador.frequency.setValueAtTime(1800, agora);
+
+      ganho.gain.setValueAtTime(0.0001, agora);
+
+      ganho.gain.exponentialRampToValueAtTime(
+        0.3,
+        agora + 0.01
+      );
+
+      ganho.gain.exponentialRampToValueAtTime(
+        0.0001,
+        agora + 0.18
+      );
+
+      oscilador.connect(ganho);
+      ganho.connect(contextoAudio.destination);
+
+      oscilador.start(agora);
+      oscilador.stop(agora + 0.19);
+
+    } catch (erro) {
+      console.error("Erro ao emitir bip:", erro);
+    }
+  }
+
+
+  async function ativarSom() {
+    const ativado = await prepararAudio();
+
+    if (ativado) {
+      btnAtivarSom.textContent = "🔊 SOM ATIVADO";
+      btnAtivarSom.style.background = "#15803d";
+
+      definirStatus(
+        "Som ativado! Você ouvirá um bip a cada leitura.",
+        "sucesso"
+      );
+
+      await emitirSomLeitura();
+
+    } else {
+      btnAtivarSom.textContent = "TENTAR ATIVAR SOM";
+
+      definirStatus(
+        "Não foi possível ativar o áudio. Verifique o volume e as permissões do navegador.",
+        "erro"
+      );
+    }
+  }
+
+
+  // ==========================================
+  // IDENTIFICAÇÃO DA OPERAÇÃO
+  // ==========================================
+
   function obterParametros() {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(
+      window.location.search
+    );
 
     const retorno = params.get("returnUrl");
-    const tipoRecebido = String(params.get("tipo") || "")
-      .trim()
-      .toLowerCase();
+
+    const tipoRecebido = String(
+      params.get("tipo") || ""
+    ).trim().toLowerCase();
 
     definirDiagnostico(
-      "Tipo recebido pela URL: " + (tipoRecebido || "vazio")
+      "Tipo recebido pela URL: " +
+      (tipoRecebido || "vazio")
     );
 
     if (!retorno) {
@@ -213,7 +342,7 @@
 
     if (!TIPOS_VALIDOS.includes(tipoRecebido)) {
       throw new Error(
-        "Tipo inválido recebido: " + tipoRecebido
+        "Tipo de operação inválido: " + tipoRecebido
       );
     }
 
@@ -234,6 +363,11 @@
       tipo: tipoRecebido
     };
   }
+
+
+  // ==========================================
+  // INICIALIZAÇÃO DO LEITOR
+  // ==========================================
 
   async function iniciarLeitor() {
     try {
@@ -267,25 +401,38 @@
         verbose: false
       });
 
-      definirStatus("Solicitando acesso à câmera...");
+      definirStatus(
+        "Solicitando acesso à câmera..."
+      );
 
       await leitor.start(
         { facingMode: "environment" },
         {
           fps: 10,
+
           qrbox: function(width, height) {
             return {
-              width: Math.min(320, Math.floor(width * 0.90)),
-              height: Math.min(150, Math.floor(height * 0.45))
+              width: Math.min(
+                320,
+                Math.floor(width * 0.90)
+              ),
+
+              height: Math.min(
+                150,
+                Math.floor(height * 0.45)
+              )
             };
           }
         },
+
         codigo => finalizarLeitura(codigo),
+
         () => {}
       );
 
       definirStatus(
-        "Câmera ativa! Aponte para o código de barras."
+        "Câmera ativa! Aponte para o código de barras.",
+        "info"
       );
 
     } catch (erro) {
@@ -293,7 +440,7 @@
 
       definirStatus(
         erro.message ||
-        "Não foi possível iniciar o leitor.",
+        "Não foi possível iniciar o leitor. Verifique as permissões da câmera.",
         "erro"
       );
 
@@ -301,12 +448,27 @@
     }
   }
 
- async function finalizarLeitura(codigo) {
-  if (processando) return;
 
-  processando = true;
+  // ==========================================
+  // FINALIZAÇÃO DA LEITURA
+  // ==========================================
 
-  emitirSomLeitura();
+  async function finalizarLeitura(codigo) {
+    if (processando) return;
+
+    processando = true;
+
+    btnCancelar.disabled = true;
+    btnAtivarSom.disabled = true;
+
+    definirStatus(
+      "Código identificado! Retornando ao estoque...",
+      "sucesso"
+    );
+
+    // Emite o bip, caso o áudio tenha sido ativado.
+    await emitirSomLeitura();
+
     try {
       if (leitor && leitor.isScanning) {
         await leitor.stop();
@@ -330,13 +492,17 @@
         tipo
       );
 
-      window.location.replace(retorno.toString());
+      window.location.replace(
+        retorno.toString()
+      );
 
     } catch (erro) {
       console.error(erro);
 
       processando = false;
+
       btnCancelar.disabled = false;
+      btnAtivarSom.disabled = false;
 
       definirStatus(
         "Erro ao retornar ao sistema: " + erro.message,
@@ -345,7 +511,14 @@
     }
   }
 
+
+  // ==========================================
+  // CANCELAMENTO
+  // ==========================================
+
   async function cancelarLeitura() {
+    btnCancelar.disabled = true;
+
     try {
       if (leitor && leitor.isScanning) {
         await leitor.stop();
@@ -367,17 +540,27 @@
         tipo
       );
 
-      window.location.replace(retorno.toString());
+      window.location.replace(
+        retorno.toString()
+      );
 
     } else {
       window.close();
+
+      btnCancelar.disabled = false;
     }
   }
+
+
+  // ==========================================
+  // INICIALIZAÇÃO
+  // ==========================================
 
   document.addEventListener(
     "DOMContentLoaded",
     iniciarLeitor
   );
+
 </script>
 
 </body>
