@@ -1,0 +1,245 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Leitor de Código de Barras</title>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #f1f5f9;
+      color: #172033;
+      font-family: Arial, sans-serif;
+    }
+
+    .container {
+      max-width: 480px;
+      margin: 30px auto;
+      padding: 24px;
+      background: white;
+      border-radius: 14px;
+      box-shadow: 0 3px 15px #00000012;
+      text-align: center;
+    }
+
+    h1 { font-size: 22px; }
+
+    p {
+      color: #64748b;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    #reader {
+      width: 100%;
+      margin: 20px auto;
+      overflow: hidden;
+      border-radius: 10px;
+    }
+
+    button {
+      width: 100%;
+      padding: 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #2563eb;
+      color: white;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
+    #status {
+      margin-top: 16px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .erro { color: #dc2626; }
+    .sucesso { color: #15803d; }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+  <h1>Leitor de Estoque</h1>
+
+  <p>
+    Posicione o código de barras do produto dentro da área da câmera.
+  </p>
+
+  <div id="reader"></div>
+
+  <div id="status">Preparando leitor...</div>
+
+  <button id="btnCancelar" onclick="cancelarLeitura()">
+    CANCELAR E VOLTAR
+  </button>
+</div>
+
+<script>
+  let leitor = null;
+  let processando = false;
+  let returnUrl = null;
+  let tipo = null;
+
+  const statusEl = document.getElementById("status");
+
+  function definirStatus(mensagem, classe = "") {
+    statusEl.className = classe;
+    statusEl.textContent = mensagem;
+  }
+
+  function obterParametros() {
+    const params = new URLSearchParams(window.location.search);
+
+    const retorno = params.get("returnUrl");
+    const tipoLeitura = params.get("tipo");
+
+    if (!retorno || !tipoLeitura) {
+      throw new Error("Não foi possível identificar o sistema de origem.");
+    }
+
+    const url = new URL(retorno);
+
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "script.google.com" ||
+      !url.pathname.startsWith("/macros/s/")
+    ) {
+      throw new Error("Endereço de retorno não autorizado.");
+    }
+
+    if (!["entrada", "saida"].includes(tipoLeitura)) {
+      throw new Error("Tipo de operação inválido.");
+    }
+
+    return {
+      url: url,
+      tipo: tipoLeitura
+    };
+  }
+
+  async function iniciarLeitor() {
+    try {
+      const parametros = obterParametros();
+
+      returnUrl = parametros.url;
+      tipo = parametros.tipo;
+
+      if (typeof Html5Qrcode === "undefined") {
+        throw new Error("A biblioteca de leitura não foi carregada.");
+      }
+
+      leitor = new Html5Qrcode("reader", {
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.ITF
+        ],
+        verbose: false
+      });
+
+      definirStatus("Solicitando acesso à câmera...");
+
+      await leitor.start(
+        { facingMode: "environment" },
+        {
+          fps: 10,
+          qrbox: function(width, height) {
+            return {
+              width: Math.min(320, Math.floor(width * 0.90)),
+              height: Math.min(150, Math.floor(height * 0.45))
+            };
+          }
+        },
+        codigo => finalizarLeitura(codigo),
+        () => {}
+      );
+
+      definirStatus(
+        "Câmera ativa! Aponte para o código de barras."
+      );
+
+    } catch (erro) {
+      console.error(erro);
+
+      definirStatus(
+        erro.message || "Não foi possível acessar a câmera. Verifique as permissões do navegador.",
+        "erro"
+      );
+    }
+  }
+
+  async function finalizarLeitura(codigo) {
+    if (processando) return;
+
+    processando = true;
+
+    definirStatus("Código identificado! Retornando ao estoque...", "sucesso");
+
+    try {
+      if (leitor && leitor.isScanning) {
+        await leitor.stop();
+      }
+
+      const retorno = new URL(returnUrl);
+
+      retorno.searchParams.set("barcode", String(codigo).trim());
+      retorno.searchParams.set("tipoLeitura", tipo);
+
+      window.location.replace(retorno.toString());
+
+    } catch (erro) {
+      console.error(erro);
+      processando = false;
+
+      definirStatus(
+        "Erro ao retornar ao sistema. Tente novamente.",
+        "erro"
+      );
+    }
+  }
+
+  async function cancelarLeitura() {
+    try {
+      if (leitor && leitor.isScanning) {
+        await leitor.stop();
+      }
+    } catch (erro) {
+      console.warn(erro);
+    }
+
+    if (returnUrl) {
+      const retorno = new URL(returnUrl);
+      retorno.searchParams.set("leituraCancelada", "1");
+      retorno.searchParams.set("tipoLeitura", tipo);
+
+      window.location.replace(retorno.toString());
+    } else {
+      window.close();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", iniciarLeitor);
+</script>
+
+</body>
+</html>
