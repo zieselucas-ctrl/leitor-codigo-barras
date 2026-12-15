@@ -4,12 +4,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Leitor de Código de Barras</title>
+  <meta name="theme-color" content="#2563eb">
+  <title>Leitor de Estoque</title>
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
 
     body {
       margin: 0;
@@ -29,12 +32,25 @@
       text-align: center;
     }
 
-    h1 { font-size: 22px; }
+    h1 {
+      font-size: 22px;
+    }
 
     p {
       color: #64748b;
       font-size: 14px;
       line-height: 1.5;
+    }
+
+    #operacao {
+      display: inline-block;
+      padding: 8px 14px;
+      margin: 8px 0;
+      border-radius: 20px;
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 13px;
+      font-weight: bold;
     }
 
     #reader {
@@ -65,29 +81,48 @@
       margin-top: 16px;
       font-size: 13px;
       line-height: 1.5;
+      overflow-wrap: anywhere;
     }
 
-    .erro { color: #dc2626; }
-    .sucesso { color: #15803d; }
+    #diagnostico {
+      margin-top: 10px;
+      color: #64748b;
+      font-size: 11px;
+      overflow-wrap: anywhere;
+    }
+
+    .erro {
+      color: #dc2626;
+    }
+
+    .sucesso {
+      color: #15803d;
+    }
   </style>
 </head>
 
 <body>
 
 <div class="container">
+
   <h1>Leitor de Estoque</h1>
 
   <p>
     Posicione o código de barras do produto dentro da área da câmera.
   </p>
 
+  <div id="operacao">Identificando operação...</div>
+
   <div id="reader"></div>
 
   <div id="status">Preparando leitor...</div>
 
+  <div id="diagnostico"></div>
+
   <button id="btnCancelar" onclick="cancelarLeitura()">
     CANCELAR E VOLTAR
   </button>
+
 </div>
 
 <script>
@@ -97,20 +132,59 @@
   let tipo = null;
 
   const statusEl = document.getElementById("status");
+  const operacaoEl = document.getElementById("operacao");
+  const diagnosticoEl = document.getElementById("diagnostico");
+  const btnCancelar = document.getElementById("btnCancelar");
+
+  const TIPOS_VALIDOS = [
+    "entrada",
+    "saida",
+    "cadastro"
+  ];
+
+  const NOMES_OPERACAO = {
+    entrada: "ENTRADA DE PRODUTOS",
+    saida: "SAÍDA DE PRODUTOS",
+    cadastro: "CADASTRO DE PRODUTOS"
+  };
 
   function definirStatus(mensagem, classe = "") {
     statusEl.className = classe;
     statusEl.textContent = mensagem;
   }
 
+  function definirDiagnostico(mensagem) {
+    diagnosticoEl.textContent = mensagem;
+  }
+
   function obterParametros() {
     const params = new URLSearchParams(window.location.search);
 
     const retorno = params.get("returnUrl");
-    const tipoLeitura = params.get("tipo");
+    const tipoRecebido = String(params.get("tipo") || "")
+      .trim()
+      .toLowerCase();
 
-    if (!retorno || !tipoLeitura) {
-      throw new Error("Não foi possível identificar o sistema de origem.");
+    definirDiagnostico(
+      "Tipo recebido pela URL: " + (tipoRecebido || "vazio")
+    );
+
+    if (!retorno) {
+      throw new Error(
+        "Endereço de retorno não recebido."
+      );
+    }
+
+    if (!tipoRecebido) {
+      throw new Error(
+        "Tipo de operação não recebido pela URL."
+      );
+    }
+
+    if (!TIPOS_VALIDOS.includes(tipoRecebido)) {
+      throw new Error(
+        "Tipo inválido recebido: " + tipoRecebido
+      );
     }
 
     const url = new URL(retorno);
@@ -120,15 +194,14 @@
       url.hostname !== "script.google.com" ||
       !url.pathname.startsWith("/macros/s/")
     ) {
-      throw new Error("Endereço de retorno não autorizado.");
+      throw new Error(
+        "Endereço de retorno não autorizado."
+      );
     }
 
-   if (!["entrada", "saida", "cadastro"].includes(tipoLeitura)) {
-  throw new Error("Tipo de operação inválido.");
-}
     return {
       url: url,
-      tipo: tipoLeitura
+      tipo: tipoRecebido
     };
   }
 
@@ -139,8 +212,16 @@
       returnUrl = parametros.url;
       tipo = parametros.tipo;
 
+      operacaoEl.textContent = NOMES_OPERACAO[tipo];
+
+      definirDiagnostico(
+        "Operação identificada: " + tipo
+      );
+
       if (typeof Html5Qrcode === "undefined") {
-        throw new Error("A biblioteca de leitura não foi carregada.");
+        throw new Error(
+          "A biblioteca de leitura não foi carregada."
+        );
       }
 
       leitor = new Html5Qrcode("reader", {
@@ -181,9 +262,12 @@
       console.error(erro);
 
       definirStatus(
-        erro.message || "Não foi possível acessar a câmera. Verifique as permissões do navegador.",
+        erro.message ||
+        "Não foi possível iniciar o leitor.",
         "erro"
       );
+
+      btnCancelar.textContent = "VOLTAR";
     }
   }
 
@@ -191,27 +275,46 @@
     if (processando) return;
 
     processando = true;
+    btnCancelar.disabled = true;
 
-    definirStatus("Código identificado! Retornando ao estoque...", "sucesso");
+    definirStatus(
+      "Código identificado! Retornando ao estoque...",
+      "sucesso"
+    );
 
     try {
       if (leitor && leitor.isScanning) {
         await leitor.stop();
       }
 
+      if (!returnUrl || !tipo) {
+        throw new Error(
+          "Dados de retorno não identificados."
+        );
+      }
+
       const retorno = new URL(returnUrl);
 
-      retorno.searchParams.set("barcode", String(codigo).trim());
-      retorno.searchParams.set("tipoLeitura", tipo);
+      retorno.searchParams.set(
+        "barcode",
+        String(codigo).trim()
+      );
+
+      retorno.searchParams.set(
+        "tipoLeitura",
+        tipo
+      );
 
       window.location.replace(retorno.toString());
 
     } catch (erro) {
       console.error(erro);
+
       processando = false;
+      btnCancelar.disabled = false;
 
       definirStatus(
-        "Erro ao retornar ao sistema. Tente novamente.",
+        "Erro ao retornar ao sistema: " + erro.message,
         "erro"
       );
     }
@@ -226,18 +329,30 @@
       console.warn(erro);
     }
 
-    if (returnUrl) {
+    if (returnUrl && tipo) {
       const retorno = new URL(returnUrl);
-      retorno.searchParams.set("leituraCancelada", "1");
-      retorno.searchParams.set("tipoLeitura", tipo);
+
+      retorno.searchParams.set(
+        "leituraCancelada",
+        "1"
+      );
+
+      retorno.searchParams.set(
+        "tipoLeitura",
+        tipo
+      );
 
       window.location.replace(retorno.toString());
+
     } else {
       window.close();
     }
   }
 
-  document.addEventListener("DOMContentLoaded", iniciarLeitor);
+  document.addEventListener(
+    "DOMContentLoaded",
+    iniciarLeitor
+  );
 </script>
 
 </body>
